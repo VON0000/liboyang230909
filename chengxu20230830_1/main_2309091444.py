@@ -104,6 +104,43 @@ def get_gravity(mass):
 def get_TAS(config, a):
     return config.constant_mach_number * a
 
+
+def get_CAS(p, density, TAS):
+    CAS = pow(((2 / mu) * (p0 / rho0) * (
+            ((1 + p / p0 * (((1 + mu / 2 * density / p * pow(TAS, 2)) ** (1 / mu)) - 1)) ** mu) - 1)), 0.5)
+    return CAS
+
+
+def get_Cl(m, p, Ma, S, bank_angle):
+    Cl = m * g0 / (0.7 * p * pow(Ma, 2) * S * math.cos(bank_angle))
+    return Cl
+
+
+def Cd(performance_file, Cl):
+    Cd = performance_file['CD0_CR'] + performance_file['CD2_CR'] * pow(Cl, 2)
+    return Cd
+
+
+def Drag(p, Ma, S, Cd):
+    return 0.7 * p * pow(Ma, 2) * S * Cd
+
+
+def Thr_maxclimb_ISA(performance_file, Hp):
+    thr_maxclimb_isa = performance_file['C_Tc1'] * (
+                1 - Hp / 0.3048 / performance_file['C_Tc2'] + performance_file['C_Tc3'] * pow(Hp, 2))
+    return thr_maxclimb_isa
+
+
+def Thr_maxclimb(thr_maxclimb_isa, performance_file, delta_T):
+    thr_maxclimb = thr_maxclimb_isa * (1 - performance_file['C_Tc5'] * (delta_T - performance_file['C_Tc4']))
+    return thr_maxclimb
+
+
+def Thr_maxcruise(performance_file, thr_maxclimb):
+    thr_maxcruise = performance_file['C_Tcr'] * thr_maxclimb
+    return thr_maxcruise
+
+
 class MainHandler:
     PERFORMANCE_PATH = "./performance"
 
@@ -116,13 +153,19 @@ class MainHandler:
         self.delta_T = self.config.standard_msl_temperature - T0
 
         # 由配置文件的参数计算
-        self.range_unit = [0]
-        self.range_act = [0]
+        self.temperature = [0]
+        self.Hp = [0]
+        self.Drag = [0]
+        self.Thrust = [0]
+        self.ROCD = [0]
+        self.fuel = [0]
+        self.TAS = [0]
+        self
 
         self._energy = ...
 
     def get_speed(
-        self,
+            self,
     ):
         ...
 
@@ -147,10 +190,10 @@ class MainHandler:
                 break
             step += 1
             """
-            get_thrust(self.M, self.k, self.C_lb0_MEqual0, self.W_act, self.S, self.p)
 
     def prepare_status_variables(self):
         ...
 
+
 if __name__ == "__main__":
-    handlerOfA320 = MainHandler("A320.json", "A320.ini")
+    handlerOfA320 = MainHandler("./performance/A320.json", "config.ini")
