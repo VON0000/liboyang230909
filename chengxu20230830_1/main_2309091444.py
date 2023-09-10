@@ -66,6 +66,8 @@ ROCD：list
 import math
 import numpy as np
 import sys
+import pandas as pd
+
 
 T0 = 288.15
 p0 = 101325
@@ -113,18 +115,10 @@ def get_CAS(p, density, TAS):
     return CAS
 
 
-def get_Cl(m, p, Ma, S, bank_angle):
-    Cl = m * g0 / (0.7 * p * pow(Ma, 2) * S * math.cos(bank_angle))
-    return Cl
-
-
-def Cd(performance_file, Cl):
-    Cd = performance_file['CD0_CR'] + performance_file['CD2_CR'] * pow(Cl, 2)
-    return Cd
-
-
-def Drag(p, Ma, S, Cd):
-    return 0.7 * p * pow(Ma, 2) * S * Cd
+def get_drag(m, p, performance_file, config):
+    Cl = m * g0 / (0.7 * p * pow(performance_file['Ma'], 2) * performance_file['S'] * math.cos(config.bank_angle))
+    Cd = performance_file["CD0_CR"] + performance_file["CD2_CR"] * pow(Cl, 2)
+    return 0.7 * p * pow(performance_file['Ma'], 2) * performance_file['S'] * Cd
 
 
 def Thr_maxclimb_ISA(performance_file, Hp):
@@ -162,7 +156,7 @@ def calculate_rocd(Hp, T, thrust, drag, config, delta_T, TAS, m_act):
 
     rocd_value = (T - delta_T) / T * ((thrust - drag) * TAS) / (m_act * g0) * fm
 
-    return  rocd_value
+    return rocd_value
 
 
 def calculate_h_maxact(performance_file, delta_T, m_act):
@@ -172,8 +166,9 @@ def calculate_h_maxact(performance_file, delta_T, m_act):
     return h_maxact
 
 
-def calculate_Mb(p, S, performance_file, W_act):
-    roots = np.roots([performance_file['k'], - performance_file['C_lb0_MEqual0'], 0, W_act[-1] / (S * p * 0.583)])
+def calculate_Mb(p, performance_file, W_act):
+    roots = np.roots([performance_file['k'], - performance_file['C_lb0_MEqual0'], 0,
+                      W_act / (performance_file['S'] * p * 0.583)])
 
     Mb_values = None
     for root in roots:
@@ -186,7 +181,7 @@ def calculate_V_CAS_Mb(p, density, Mb_values):
     CAS_Mb_values = pow((2 / mu) * (p0 / rho0) *
                         (((1 + p / p0 * (((1 + mu / 2 * density / p * pow(Mb_values, 2)) ** (1 / mu)) - 1)) ** mu) - 1)
                         , 0.5)
-    return  CAS_Mb_values
+    return CAS_Mb_values
 
 
 def calculate_distance(TAS):
@@ -196,10 +191,15 @@ def calculate_distance(TAS):
 
 def fuel_flow(TAS, performance_file, drag, m_act):
     thrust_specific_fuel_consumption = (performance_file['C_f1'] * (1 + TAS) / 0.5144 / performance_file['C_f2'])
-    nominal_fuel_flow = (thrust_specific_fuel_consumption * drag / 1000)  # f_nom is the nominal fuel flow,[kg/min]       注意，这里后期需要改成推力，迭代计算
+    # f_nom is the nominal fuel flow,[kg/min]       注意，这里后期需要改成推力，迭代计算
+    nominal_fuel_flow = (thrust_specific_fuel_consumption * drag / 1000)
     cruise_fuel_flow = (nominal_fuel_flow * performance_file['C_fcr'] / 60)  # f_cr is the cruise fuel flow,[kg/s]
     m_act = m_act - cruise_fuel_flow * step_interval
     return m_act, cruise_fuel_flow
+
+
+def totol_fuel(cruise_fuel_flow, fuel):
+    return fuel + cruise_fuel_flow
 
 
 def calculate_Hp(ROCD, Hp):
@@ -278,22 +278,40 @@ class MainHandler:
         Drag_list = [0]
         Thrust_list = [0]
         ROCD_list = [0]
-        cruise_fuel_flow_list = [0]  # TODO
+        cruise_fuel_flow_list = [0]
         TAS_list = [0]
-        fuel_list = [0]  # TODO
-
-        hour = 0
+        fuel_list = [0]
+        hour_list = [0]
 
         data_dic = {'temperature': temperature_list, 'Hp': Hp_list, 'Drag': Drag_list, 'Thrust': Thrust_list,
                     'ROCD': ROCD_list, 'cruise_fuel_flow': cruise_fuel_flow_list, 'TAS': TAS_list,
-                    'fuel': fuel_list, 'hour': hour}
+                    'fuel': fuel_list, 'hour': hour_list}
         return data_dic
 
 
+    @staticmethod
+    def record(data_dic, T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, hour):
+        data_dic['temperature'].append(T)
+        data_dic['Hp'].append(Hp)
+        data_dic['Drag'].append(drag)
+        data_dic['Thrust'].append(thrust)
+        data_dic['ROCD'].append(rocd_value)
+        data_dic['cruise_fuel_flow'].append(cruise_fuel_flow)
+        data_dic['TAS'].append(TAS)
+        data_dic['fuel'].append(fuel)
+        data_dic['hour'].append(hour)
+
+        return data_dic
+
     def run(self):
         counter = 0
+        Hp = self.config.qne_initial
+        delta_T = self.config.standard_msl_temperature - T0
+        m_act = self.config.initial_mass
 
-
+        thrust = 0
+        fuel = 0
+        data_dic = self.prepare_status_variables()
         while True:
             """
             当次迭代的飞行的距离 = 速度 * 当次迭代的时间间隔
@@ -312,9 +330,70 @@ class MainHandler:
                 break
             step += 1
             """
+            W_act = m_act * g0
+            T = get_temperature(delta_T, Hp)
+            p = get_pressure(T, delta_T)
+            density = get_density(p, T)
+            a = get_a(T)
+            TAS = get_TAS(self.config, a)
+            CAS = get_CAS(p, density, TAS)
+
+            thr_maxclimb_isa = Thr_maxclimb_ISA(self.performance_file, Hp)
+            thr_maxclimb = Thr_maxclimb(thr_maxclimb_isa, self.performance_file, delta_T)
+            thr_maxcruise = Thr_maxcruise(self.performance_file, thr_maxclimb)
+            if counter == 0:
+                thrust = thr_maxcruise
+            else:
+                ...
+
+            drag = get_drag(m_act, p, self.performance_file, self.config)
+            thrust = get_thrust(thrust, thr_maxcruise, drag, counter)
+            rocd_value = calculate_rocd(Hp, T, thrust, drag, self.config, delta_T, TAS, m_act)
+            h_maxact = calculate_h_maxact(self.performance_file, delta_T, m_act)
+            Mb_value = calculate_Mb(p, self.performance_file, W_act)
+            CAS_Mb_values = calculate_V_CAS_Mb(p, density, Mb_value)
+
+            validate_data(
+                self.performance_file,
+                m_act,
+                Hp,
+                h_maxact,
+                CAS,
+                self.config,
+                CAS_Mb_values,
+                density,
+                thrust,
+                drag,
+            )
+
+            m_act, cruise_fuel_flow = fuel_flow(TAS, self.performance_file, drag, m_act)
+            fuel = totol_fuel(cruise_fuel_flow, fuel)
+            Hp = calculate_Hp(rocd_value, Hp)
+
+            hour = step_interval * (counter + 1)
+            data_dic = self.record(data_dic,
+                                   T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, hour)
+
+            counter += 1
+
+            if calculate_distance(TAS) > self.config.range_goal:
+                break
+
+            if counter > 10:
+                break
+
+        print(data_dic)
+        return data_dic
+
+    @staticmethod
+    def out_put(data_dic):
+        df = pd.DataFrame(data_dic)
+        excel_file = "output.xlsx"
+        df.to_excel(excel_file, index=False)
 
 
+handlerOfA320 = MainHandler("./performance/A320.json", "config.ini")
+data_dic = handlerOfA320.run()
+handlerOfA320.out_put(data_dic)
 
 
-if __name__ == "__main__":
-    handlerOfA320 = MainHandler("./performance/A320.json", "config.ini")

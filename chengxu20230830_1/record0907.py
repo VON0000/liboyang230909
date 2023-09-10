@@ -257,6 +257,7 @@ class FlightLimitations:
         variables = self.variables
         aircraft = self.aircraft
 
+
         h_maxact = min(
             variables.maximum_operating_altitude,
             variables.maximum_altitude_at_MTOW_and_ISA

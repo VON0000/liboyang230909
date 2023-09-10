@@ -5,10 +5,10 @@ class AircraftParameters(BaseModel):
     plane_type: str = Field("A320", alias="type")
 
     # Initial values for the aircraft
-    # initial_mass: float = Field(0.62000E+02 * 1000, alias='m0')
-    # constant_mach_number: float = Field(0.75, alias='Ma')
-    # Standard_MSL_temperature: float = Field(288.15, alias='T_Loc')
-    # altitude_input: int = Field(9000, alias='h_input')
+    initial_mass: float = Field(0.62000E+02 * 1000, alias='m0')
+    constant_mach_number: float = Field(0.75, alias='Ma')
+    Standard_MSL_temperature: float = Field(288.15, alias='T_Loc')
+    altitude_input: int = Field(9000, alias='h_input')
 
     # Common parameters defined for all aircraft types
     minimum_speed_coefficient_for_takeoff: float = Field(1.2, alias="C_VminTO")
