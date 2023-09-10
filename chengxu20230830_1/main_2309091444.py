@@ -144,6 +144,10 @@ def get_thrust(thrust, thr_maxcruise, drag, counter):
             thrust = thrust - thr_maxcruise * (5 - counter)/100
         else:
             thrust = thrust - thr_maxcruise / 100
+            if thrust >= drag:
+                ...
+            else:
+                thrust = drag
     else:
         thrust = drag
     return thrust
@@ -273,15 +277,17 @@ class MainHandler:
         fuel_list = [0]
         second_list = [0]
         distance_list = [0]
+        m_list = [0]
+
 
         data_dic = {'temperature': temperature_list, 'Hp': Hp_list, 'Drag': Drag_list, 'Thrust': Thrust_list,
                     'ROCD': ROCD_list, 'cruise_fuel_flow': cruise_fuel_flow_list, 'TAS': TAS_list,
-                        'fuel': fuel_list, 'second': second_list, 'distance': distance_list}
+                        'fuel': fuel_list, 'second': second_list, 'distance': distance_list, 'mass': m_list}
         return data_dic
 
 
     @staticmethod
-    def record(data_dic, T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, second, distance):
+    def record(data_dic, T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, second, distance, m_act):
         data_dic['temperature'].append(T)
         data_dic['Hp'].append(Hp)
         data_dic['Drag'].append(drag)
@@ -292,6 +298,7 @@ class MainHandler:
         data_dic['fuel'].append(fuel)
         data_dic['second'].append(second)
         data_dic['distance'].append(distance)
+        data_dic['mass'].append(m_act)
 
         return data_dic
 
@@ -366,8 +373,8 @@ class MainHandler:
             distance = calculate_distance(TAS) + distance
 
             second = step_interval * (counter + 1)
-            data_dic = self.record(data_dic,
-                                   T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, second, distance)
+            data_dic = self.record(data_dic, T, Hp, drag, thrust,
+                                   rocd_value, cruise_fuel_flow, TAS, fuel, second, distance, m_act)
 
             counter += 1
 
