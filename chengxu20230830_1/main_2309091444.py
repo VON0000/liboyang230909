@@ -64,6 +64,8 @@ ROCD：list
 """
 
 import math
+import numpy as np
+import sys
 
 T0 = 288.15
 p0 = 101325
@@ -127,7 +129,7 @@ def Drag(p, Ma, S, Cd):
 
 def Thr_maxclimb_ISA(performance_file, Hp):
     thr_maxclimb_isa = performance_file['C_Tc1'] * (
-                1 - Hp / 0.3048 / performance_file['C_Tc2'] + performance_file['C_Tc3'] * pow(Hp, 2))
+            1 - Hp / 0.3048 / performance_file['C_Tc2'] + performance_file['C_Tc3'] * pow(Hp, 2))
     return thr_maxclimb_isa
 
 
@@ -139,6 +141,121 @@ def Thr_maxclimb(thr_maxclimb_isa, performance_file, delta_T):
 def Thr_maxcruise(performance_file, thr_maxclimb):
     thr_maxcruise = performance_file['C_Tcr'] * thr_maxclimb
     return thr_maxcruise
+
+
+def get_thrust(thrust, thr_maxcruise, drag, counter):
+    if thrust >= drag:
+        if counter <= 4:
+            thrust = thrust - thr_maxcruise * (5 - counter)/100
+        else:
+            thrust = thrust - thr_maxcruise / 100
+    else:
+        thrust = drag
+    return thrust
+
+
+def calculate_rocd(Hp, T, thrust, drag, config, delta_T, TAS, m_act):
+    if Hp > 11000:
+        fm = 1.0
+    else:
+        fm = pow((1 + (kappa * R * beta_T) / (2 * g0) * pow(config.constant_mach_number, 2) * (T - delta_T) / T), -1)
+
+    rocd_value = (T - delta_T) / T * ((thrust - drag) * TAS) / (m_act * g0) * fm
+
+    return  rocd_value
+
+
+def calculate_h_maxact(performance_file, delta_T, m_act):
+    h_maxact = min(performance_file['hMO'] , performance_file['h_max'] + performance_file['G_t'] *
+                   max(delta_T - performance_file['C_Tc4'], 0) + performance_file['G_w'] *
+                   (performance_file['m_max'] - m_act))
+    return h_maxact
+
+
+def calculate_Mb(p, S, performance_file, W_act):
+    roots = np.roots([performance_file['k'], - performance_file['C_lb0_MEqual0'], 0, W_act[-1] / (S * p * 0.583)])
+
+    Mb_values = None
+    for root in roots:
+        if root.real > 0 and (Mb_values is None or root.real < Mb_values):
+            Mb_values = root.real
+    return Mb_values
+
+
+def calculate_V_CAS_Mb(p, density, Mb_values):
+    CAS_Mb_values = pow((2 / mu) * (p0 / rho0) *
+                        (((1 + p / p0 * (((1 + mu / 2 * density / p * pow(Mb_values, 2)) ** (1 / mu)) - 1)) ** mu) - 1)
+                        , 0.5)
+    return  CAS_Mb_values
+
+
+def calculate_distance(TAS):
+    local_distance = TAS * step_interval
+    return local_distance
+
+
+def fuel_flow(TAS, performance_file, drag, m_act):
+    thrust_specific_fuel_consumption = (performance_file['C_f1'] * (1 + TAS) / 0.5144 / performance_file['C_f2'])
+    nominal_fuel_flow = (thrust_specific_fuel_consumption * drag / 1000)  # f_nom is the nominal fuel flow,[kg/min]       注意，这里后期需要改成推力，迭代计算
+    cruise_fuel_flow = (nominal_fuel_flow * performance_file['C_fcr'] / 60)  # f_cr is the cruise fuel flow,[kg/s]
+    m_act = m_act - cruise_fuel_flow * step_interval
+    return m_act, cruise_fuel_flow
+
+
+def calculate_Hp(ROCD, Hp):
+    Hp = Hp + ROCD * step_interval
+    return Hp
+
+
+def validate_data(performance_file, m_act, Hp, h_maxact, CAS, config, CAS_Mb_values, density, thrust, drag):
+    try:
+        m_act <= performance_file['m_min'] or m_act >= performance_file['m_max']
+    except:
+        print('failed 1')
+        sys.exit(1)
+    else:
+        print("Invalid mass for", performance_file['type'])
+
+    try:
+        Hp > h_maxact
+    except:
+        print('failed 2')
+        sys.exit(1)
+    else:
+        print("Altitude exceeds maximum for", performance_file['type'])
+
+    try:
+        CAS > performance_file['VMO']
+    except:
+        print('failed 3')
+        sys.exit(1)
+    else:
+        print('CAS exceeds maximum operating speed for', performance_file['type'])
+        
+    try:
+        config.constant_mach_number > performance_file['MMO']
+    except:
+        print('failed 4')
+        sys.exit(1)
+    else:
+        print('Mach number exceeds maximum operating mach for', performance_file['type'])
+
+    try:
+        Hp > 15000 * 0.3048 and CAS <= max(performance_file['V_stallCR'] * performance_file['C_Vmin'],
+                                           CAS_Mb_values, density, performance_file['S'])
+    except:
+        print('failed 5')
+        sys.exit(1)
+    else:
+        print("CAS speed does not meet requirements")
+
+    try:
+        (thrust - drag) / m_act > performance_file['al_max']
+    except:
+        print('failed 6')
+        sys.exit(1)
+    else:
+        print("acceleration in longitudinal axis does not meet requirements")
 
 
 class MainHandler:
@@ -153,24 +270,29 @@ class MainHandler:
         self.delta_T = self.config.standard_msl_temperature - T0
 
         # 由配置文件的参数计算
-        self.temperature = [0]
-        self.Hp = [0]
-        self.Drag = [0]
-        self.Thrust = [0]
-        self.ROCD = [0]
-        self.fuel = [0]
-        self.TAS = [0]
-        self
 
-        self._energy = ...
+    @staticmethod
+    def prepare_status_variables():
+        temperature_list = [0]
+        Hp_list = [0]
+        Drag_list = [0]
+        Thrust_list = [0]
+        ROCD_list = [0]
+        cruise_fuel_flow_list = [0]  # TODO
+        TAS_list = [0]
+        fuel_list = [0]  # TODO
 
-    def get_speed(
-            self,
-    ):
-        ...
+        hour = 0
 
-    def run(self):  # method / function
-        self.prepare_status_variables()
+        data_dic = {'temperature': temperature_list, 'Hp': Hp_list, 'Drag': Drag_list, 'Thrust': Thrust_list,
+                    'ROCD': ROCD_list, 'cruise_fuel_flow': cruise_fuel_flow_list, 'TAS': TAS_list,
+                    'fuel': fuel_list, 'hour': hour}
+        return data_dic
+
+
+    def run(self):
+        counter = 0
+
 
         while True:
             """
@@ -191,8 +313,7 @@ class MainHandler:
             step += 1
             """
 
-    def prepare_status_variables(self):
-        ...
+
 
 
 if __name__ == "__main__":
