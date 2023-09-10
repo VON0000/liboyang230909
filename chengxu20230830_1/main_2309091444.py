@@ -67,6 +67,7 @@ import math
 import numpy as np
 import sys
 import pandas as pd
+import time
 
 
 T0 = 288.15
@@ -198,7 +199,7 @@ def fuel_flow(TAS, performance_file, drag, m_act):
     return m_act, cruise_fuel_flow
 
 
-def totol_fuel(cruise_fuel_flow, fuel):
+def total_fuel(cruise_fuel_flow, fuel):
     return fuel + cruise_fuel_flow
 
 
@@ -211,51 +212,39 @@ def validate_data(performance_file, m_act, Hp, h_maxact, CAS, config, CAS_Mb_val
     try:
         m_act <= performance_file['m_min'] or m_act >= performance_file['m_max']
     except:
-        print('failed 1')
-        sys.exit(1)
-    else:
         print("Invalid mass for", performance_file['type'])
+        sys.exit(1)
 
     try:
         Hp > h_maxact
     except:
-        print('failed 2')
-        sys.exit(1)
-    else:
         print("Altitude exceeds maximum for", performance_file['type'])
+        sys.exit(1)
 
     try:
         CAS > performance_file['VMO']
     except:
-        print('failed 3')
-        sys.exit(1)
-    else:
         print('CAS exceeds maximum operating speed for', performance_file['type'])
+        sys.exit(1)
         
     try:
         config.constant_mach_number > performance_file['MMO']
     except:
-        print('failed 4')
-        sys.exit(1)
-    else:
         print('Mach number exceeds maximum operating mach for', performance_file['type'])
+        sys.exit(1)
 
     try:
         Hp > 15000 * 0.3048 and CAS <= max(performance_file['V_stallCR'] * performance_file['C_Vmin'],
                                            CAS_Mb_values, density, performance_file['S'])
     except:
-        print('failed 5')
-        sys.exit(1)
-    else:
         print("CAS speed does not meet requirements")
+        sys.exit(1)
 
     try:
         (thrust - drag) / m_act > performance_file['al_max']
     except:
-        print('failed 6')
-        sys.exit(1)
-    else:
         print("acceleration in longitudinal axis does not meet requirements")
+        sys.exit(1)
 
 
 class MainHandler:
@@ -271,6 +260,7 @@ class MainHandler:
 
         # 由配置文件的参数计算
 
+
     @staticmethod
     def prepare_status_variables():
         temperature_list = [0]
@@ -281,16 +271,17 @@ class MainHandler:
         cruise_fuel_flow_list = [0]
         TAS_list = [0]
         fuel_list = [0]
-        hour_list = [0]
+        second_list = [0]
+        distance_list = [0]
 
         data_dic = {'temperature': temperature_list, 'Hp': Hp_list, 'Drag': Drag_list, 'Thrust': Thrust_list,
                     'ROCD': ROCD_list, 'cruise_fuel_flow': cruise_fuel_flow_list, 'TAS': TAS_list,
-                    'fuel': fuel_list, 'hour': hour_list}
+                        'fuel': fuel_list, 'second': second_list, 'distance': distance_list}
         return data_dic
 
 
     @staticmethod
-    def record(data_dic, T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, hour):
+    def record(data_dic, T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, second, distance):
         data_dic['temperature'].append(T)
         data_dic['Hp'].append(Hp)
         data_dic['Drag'].append(drag)
@@ -299,7 +290,8 @@ class MainHandler:
         data_dic['cruise_fuel_flow'].append(cruise_fuel_flow)
         data_dic['TAS'].append(TAS)
         data_dic['fuel'].append(fuel)
-        data_dic['hour'].append(hour)
+        data_dic['second'].append(second)
+        data_dic['distance'].append(distance)
 
         return data_dic
 
@@ -312,6 +304,7 @@ class MainHandler:
         thrust = 0
         fuel = 0
         data_dic = self.prepare_status_variables()
+        distance = 0
         while True:
             """
             当次迭代的飞行的距离 = 速度 * 当次迭代的时间间隔
@@ -367,22 +360,25 @@ class MainHandler:
             )
 
             m_act, cruise_fuel_flow = fuel_flow(TAS, self.performance_file, drag, m_act)
-            fuel = totol_fuel(cruise_fuel_flow, fuel)
+            fuel = total_fuel(cruise_fuel_flow, fuel)
             Hp = calculate_Hp(rocd_value, Hp)
 
-            hour = step_interval * (counter + 1)
+            distance = calculate_distance(TAS) + distance
+
+            second = step_interval * (counter + 1)
             data_dic = self.record(data_dic,
-                                   T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, hour)
+                                   T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, second, distance)
 
             counter += 1
 
-            if calculate_distance(TAS) > self.config.range_goal:
+            if distance > self.config.range_goal:
                 break
 
-            if counter > 10:
-                break
+            # if counter > 10:
+            #     break
 
         print(data_dic)
+        print('Data input is correct for', self.performance_file['type'])
         return data_dic
 
     @staticmethod
@@ -391,9 +387,14 @@ class MainHandler:
         excel_file = "output.xlsx"
         df.to_excel(excel_file, index=False)
 
+time_start = time.time()
 
 handlerOfA320 = MainHandler("./performance/A320.json", "config.ini")
 data_dic = handlerOfA320.run()
 handlerOfA320.out_put(data_dic)
+
+time_end = time.time()
+time_spend = time_end - time_start
+print("totally used ", time_spend)
 
 
