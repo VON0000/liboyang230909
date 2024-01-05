@@ -69,7 +69,6 @@ import sys
 import pandas as pd
 import time
 
-
 T0 = 288.15
 p0 = 101325
 rho0 = 1.225  # ρ,飞机任一飞行高度层的大气密度，[kg/m3]
@@ -141,31 +140,31 @@ def Thr_maxcruise(performance_file, thr_maxclimb):
 def get_thrust(thrust, thr_maxcruise, drag, counter):
     if thrust >= drag:
         if counter <= 4:
-            thrust = thrust - thr_maxcruise * (5 - counter)/100
+            thrust = thrust - thr_maxcruise * (7 - counter) / 100
         else:
             thrust = thrust - thr_maxcruise / 100
-            if thrust >= drag:
-                ...
-            else:
-                thrust = drag
+        if thrust >= drag:
+            ...
+        else:
+            thrust = drag
     else:
         thrust = drag
     return thrust
 
 
-def calculate_rocd(Hp, T, thrust, drag, config, delta_T, TAS, m_act):
-    if Hp > 11000:
-        fm = 1.0
-    else:
-        fm = pow((1 + (kappa * R * beta_T) / (2 * g0) * pow(config.constant_mach_number, 2) * (T - delta_T) / T), -1)
-
-    rocd_value = (T - delta_T) / T * ((thrust - drag) * TAS) / (m_act * g0) * fm
-
-    return rocd_value
+# def calculate_rocd(Hp, T, thrust, drag, config, delta_T, TAS, m_act):
+#     if Hp > 11000:
+#         fm = 1.0
+#     else:
+#         fm = pow((1 + (kappa * R * beta_T) / (2 * g0) * pow(config.constant_mach_number, 2) * (T - delta_T) / T), -1)
+#
+#     rocd_value = (T - delta_T) / T * ((thrust - drag) * TAS) / (m_act * g0) * fm
+#
+#     return rocd_value
 
 
 def calculate_h_maxact(performance_file, delta_T, m_act):
-    h_maxact = min(performance_file['hMO'] , performance_file['h_max'] + performance_file['G_t'] *
+    h_maxact = min(performance_file['hMO'], performance_file['h_max'] + performance_file['G_t'] *
                    max(delta_T - performance_file['C_Tc4'], 0) + performance_file['G_w'] *
                    (performance_file['m_max'] - m_act))
     return h_maxact
@@ -189,8 +188,8 @@ def calculate_V_CAS_Mb(p, density, Mb_values):
     return CAS_Mb_values
 
 
-def calculate_distance(TAS):
-    local_distance = TAS * step_interval
+def calculate_distance(TAS, config):
+    local_distance = TAS * step_interval * math.cos(config.flight_path_angle)
     return local_distance
 
 
@@ -207,8 +206,8 @@ def total_fuel(cruise_fuel_flow, fuel):
     return fuel + cruise_fuel_flow
 
 
-def calculate_Hp(ROCD, Hp):
-    Hp = Hp + ROCD * step_interval
+def calculate_Hp(config, Hp, TAS):
+    Hp = Hp - math.sin(config.flight_path_angle) * step_interval * TAS
     return Hp
 
 
@@ -230,7 +229,7 @@ def validate_data(performance_file, m_act, Hp, h_maxact, CAS, config, CAS_Mb_val
     except:
         print('CAS exceeds maximum operating speed for', performance_file['type'])
         sys.exit(1)
-        
+
     try:
         config.constant_mach_number > performance_file['MMO']
     except:
@@ -264,7 +263,6 @@ class MainHandler:
 
         # 由配置文件的参数计算
 
-
     @staticmethod
     def prepare_status_variables():
         temperature_list = [0]
@@ -279,12 +277,10 @@ class MainHandler:
         distance_list = [0]
         m_list = [0]
 
-
         data_dic = {'temperature': temperature_list, 'Hp': Hp_list, 'Drag': Drag_list, 'Thrust': Thrust_list,
                     'ROCD': ROCD_list, 'cruise_fuel_flow': cruise_fuel_flow_list, 'TAS': TAS_list,
-                        'fuel': fuel_list, 'second': second_list, 'distance': distance_list, 'mass': m_list}
+                    'fuel': fuel_list, 'second': second_list, 'distance': distance_list, 'mass': m_list}
         return data_dic
-
 
     @staticmethod
     def record(data_dic, T, Hp, drag, thrust, rocd_value, cruise_fuel_flow, TAS, fuel, second, distance, m_act):
@@ -348,7 +344,7 @@ class MainHandler:
 
             drag = get_drag(m_act, p, self.performance_file, self.config)
             thrust = get_thrust(thrust, thr_maxcruise, drag, counter)
-            rocd_value = calculate_rocd(Hp, T, thrust, drag, self.config, delta_T, TAS, m_act)
+            # rocd_value = calculate_rocd(Hp, T, thrust, drag, self.config, delta_T, TAS, m_act)
             h_maxact = calculate_h_maxact(self.performance_file, delta_T, m_act)
             Mb_value = calculate_Mb(p, self.performance_file, W_act)
             CAS_Mb_values = calculate_V_CAS_Mb(p, density, Mb_value)
@@ -366,23 +362,24 @@ class MainHandler:
                 drag,
             )
 
-            m_act, cruise_fuel_flow = fuel_flow(TAS, self.performance_file, drag, m_act)
+            temp_act, cruise_fuel_flow = fuel_flow(TAS, self.performance_file, drag, m_act)
             fuel = total_fuel(cruise_fuel_flow, fuel)
-            Hp = calculate_Hp(rocd_value, Hp)
+            temp_Hp = calculate_Hp(self.config, Hp, TAS)
 
-            distance = calculate_distance(TAS) + distance
+            distance = calculate_distance(TAS, self.config) + distance
 
             second = step_interval * (counter + 1)
             data_dic = self.record(data_dic, T, Hp, drag, thrust,
-                                   rocd_value, cruise_fuel_flow, TAS, fuel, second, distance, m_act)
+                                   0, cruise_fuel_flow, TAS, fuel, second, distance, m_act)
+
+            m_act = temp_act
+            Hp = temp_Hp
 
             counter += 1
+            print(counter)
 
             if distance > self.config.range_goal:
                 break
-
-            # if counter > 10:
-            #     break
 
         print(data_dic)
         print('Data input is correct for', self.performance_file['type'])
@@ -394,14 +391,14 @@ class MainHandler:
         excel_file = "output.xlsx"
         df.to_excel(excel_file, index=False)
 
-time_start = time.time()
 
-handlerOfA320 = MainHandler("./performance/A320.json", "config.ini")
-data_dic = handlerOfA320.run()
-handlerOfA320.out_put(data_dic)
+if __name__ == '__main__':
+    time_start = time.time()
 
-time_end = time.time()
-time_spend = time_end - time_start
-print("totally used ", time_spend)
+    handlerOfA320 = MainHandler("./performance/A320.json", "config.ini")
+    data_dic = handlerOfA320.run()
+    handlerOfA320.out_put(data_dic)
 
-
+    time_end = time.time()
+    time_spend = time_end - time_start
+    print("totally used ", time_spend)
